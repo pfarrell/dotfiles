@@ -33,6 +33,15 @@ This symlinks the various `.*rc` files in your home directory to the
 respective `*.symlink` files in each topic directory, and creates
 `~/.dotfiles` pointing to this repo.
 
+The `claude/` topic mirrors `~/.claude/`. `make install` links
+`claude/CLAUDE.md`, `claude/statusline-command.sh`, each directory under
+`claude/skills/` and each file under `claude/agents/` to the same path in
+`~/.claude/` (creating `~/.claude`, `skills/` and `agents/` if missing).
+Nothing else in `~/.claude` is touched: `settings.json`,
+`settings.local.json`, `skills/synced/`, `skills/new-web-app` and runtime
+state (`projects/`, `sessions/`, `history.jsonl`, ...) stay local.
+Existing targets are backed up to `<target>.backup` as above.
+
 Run **`make uninstall`** to remove all managed symlinks and restore
 any backups that were created.
 

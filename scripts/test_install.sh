@@ -346,6 +346,145 @@ test_full_round_trip() {
 
 run_test "full round-trip: install then uninstall" test_full_round_trip
 
+# --- Claude Code config (claude/ -> ~/.claude/) ---
+
+make_claude_fixture() {
+    mkdir -p "$TMP_DOTFILES/claude/skills/myskill" "$TMP_DOTFILES/claude/agents"
+    echo "rules" > "$TMP_DOTFILES/claude/CLAUDE.md"
+    echo "sl" > "$TMP_DOTFILES/claude/statusline-command.sh"
+    echo "skill" > "$TMP_DOTFILES/claude/skills/myskill/SKILL.md"
+    echo "agent" > "$TMP_DOTFILES/claude/agents/guardian.md"
+}
+
+test_claude_file_link() {
+    make_claude_fixture
+    run_installer install >/dev/null
+    assert_symlink_target "$TMP_DOTFILES/claude/CLAUDE.md" "$TMP_HOME/.claude/CLAUDE.md" \
+        "claude: CLAUDE.md linked"
+    assert_symlink_target "$TMP_DOTFILES/claude/statusline-command.sh" "$TMP_HOME/.claude/statusline-command.sh" \
+        "claude: statusline linked"
+}
+
+test_claude_skill_dir_link() {
+    make_claude_fixture
+    run_installer install >/dev/null
+    assert_symlink_target "$TMP_DOTFILES/claude/skills/myskill" "$TMP_HOME/.claude/skills/myskill" \
+        "claude: skill directory linked as a whole"
+}
+
+test_claude_agent_link() {
+    make_claude_fixture
+    run_installer install >/dev/null
+    assert_symlink_target "$TMP_DOTFILES/claude/agents/guardian.md" "$TMP_HOME/.claude/agents/guardian.md" \
+        "claude: agent linked"
+}
+
+test_claude_creates_missing_dirs() {
+    make_claude_fixture
+    assert_path_not_exists "$TMP_HOME/.claude" "claude: ~/.claude absent before install"
+    run_installer install >/dev/null
+    assert_equals "yes" "$([[ -d $TMP_HOME/.claude/skills && ! -L $TMP_HOME/.claude/skills ]] && echo yes)" \
+        "claude: missing ~/.claude/skills created as real directory"
+    assert_equals "yes" "$([[ -d $TMP_HOME/.claude/agents && ! -L $TMP_HOME/.claude/agents ]] && echo yes)" \
+        "claude: missing ~/.claude/agents created as real directory"
+}
+
+test_claude_backs_up_existing() {
+    make_claude_fixture
+    mkdir -p "$TMP_HOME/.claude/skills/myskill"
+    echo "old" > "$TMP_HOME/.claude/CLAUDE.md"
+    run_installer install >/dev/null
+    assert_symlink_target "$TMP_DOTFILES/claude/CLAUDE.md" "$TMP_HOME/.claude/CLAUDE.md" \
+        "claude backup: file linked"
+    assert_equals "old" "$(cat "$TMP_HOME/.claude/CLAUDE.md.backup")" \
+        "claude backup: existing CLAUDE.md backed up"
+    assert_path_exists "$TMP_HOME/.claude/skills/myskill.backup" \
+        "claude backup: existing skill directory backed up"
+}
+
+test_claude_skips_when_backup_exists() {
+    make_claude_fixture
+    mkdir -p "$TMP_HOME/.claude"
+    echo "orig" > "$TMP_HOME/.claude/CLAUDE.md"
+    echo "prior" > "$TMP_HOME/.claude/CLAUDE.md.backup"
+    local rc=0
+    run_installer install >/dev/null 2>&1 || rc=$?
+    assert_equals "orig" "$(cat "$TMP_HOME/.claude/CLAUDE.md")" \
+        "claude skip: original left in place"
+    assert_equals "prior" "$(cat "$TMP_HOME/.claude/CLAUDE.md.backup")" \
+        "claude skip: prior backup untouched"
+    assert_equals "1" "$rc" "claude skip: install reports one error"
+}
+
+test_claude_idempotent() {
+    make_claude_fixture
+    run_installer install >/dev/null
+    local out
+    out=$(run_installer install 2>&1)
+    assert_equals "0" "$(find "$TMP_HOME" -name '*.backup' | wc -l | tr -d ' ')" \
+        "claude idempotent: no backups after second install"
+    assert_equals "0" "$(echo "$out" | grep -c 'linked .*->' )" \
+        "claude idempotent: second run links nothing new"
+    assert_symlink_target "$TMP_DOTFILES/claude/skills/myskill" "$TMP_HOME/.claude/skills/myskill" \
+        "claude idempotent: link unchanged"
+}
+
+test_claude_uninstall_restores_backup() {
+    make_claude_fixture
+    mkdir -p "$TMP_HOME/.claude"
+    echo "old" > "$TMP_HOME/.claude/CLAUDE.md"
+    run_installer install >/dev/null
+    run_installer uninstall >/dev/null
+    assert_equals "old" "$(cat "$TMP_HOME/.claude/CLAUDE.md")" \
+        "claude uninstall: backup restored"
+    assert_equals "0" "$(find "$TMP_HOME/.claude" -type l | wc -l | tr -d ' ')" \
+        "claude uninstall: no symlinks remain"
+}
+
+test_claude_uninstall_skips_unowned() {
+    make_claude_fixture
+    mkdir -p "$TMP_HOME/.claude"
+    echo "x" > "$TMP_HOME/other"
+    ln -s "$TMP_HOME/other" "$TMP_HOME/.claude/CLAUDE.md"
+    run_installer uninstall >/dev/null
+    assert_symlink_target "$TMP_HOME/other" "$TMP_HOME/.claude/CLAUDE.md" \
+        "claude uninstall: foreign symlink left alone"
+}
+
+test_claude_unmanaged_untouched() {
+    make_claude_fixture
+    mkdir -p "$TMP_HOME/.claude/projects" "$TMP_HOME/.claude/skills/synced" "$TMP_HOME/.claude/skills/new-web-app"
+    echo keep > "$TMP_HOME/.claude/settings.json"
+    echo keep > "$TMP_HOME/.claude/settings.local.json"
+    echo keep > "$TMP_HOME/.claude/skills/synced/x"
+    run_installer install >/dev/null
+    run_installer uninstall >/dev/null
+    assert_equals "keep" "$(cat "$TMP_HOME/.claude/settings.json")" "claude unmanaged: settings.json untouched"
+    assert_equals "keep" "$(cat "$TMP_HOME/.claude/settings.local.json")" "claude unmanaged: settings.local.json untouched"
+    assert_equals "keep" "$(cat "$TMP_HOME/.claude/skills/synced/x")" "claude unmanaged: skills/synced untouched"
+    assert_path_exists "$TMP_HOME/.claude/projects" "claude unmanaged: projects/ untouched"
+    assert_path_exists "$TMP_HOME/.claude/skills/new-web-app" "claude unmanaged: skills/new-web-app untouched"
+}
+
+test_claude_not_picked_by_symlink_pass() {
+    make_claude_fixture
+    run_installer install >/dev/null
+    assert_path_not_exists "$TMP_HOME/.CLAUDE.md" "claude: no stray ~/.CLAUDE.md from first pass"
+    assert_path_not_exists "$TMP_HOME/.claude.backup" "claude: ~/.claude itself not linked or backed up"
+}
+
+run_test "claude - file link" test_claude_file_link
+run_test "claude - skill dir link" test_claude_skill_dir_link
+run_test "claude - agent link" test_claude_agent_link
+run_test "claude - missing ~/.claude/skills created" test_claude_creates_missing_dirs
+run_test "claude - backup of existing ~/.claude/CLAUDE.md" test_claude_backs_up_existing
+run_test "claude - skip when backup exists" test_claude_skips_when_backup_exists
+run_test "claude - idempotent second install" test_claude_idempotent
+run_test "claude - uninstall restores backup" test_claude_uninstall_restores_backup
+run_test "claude - uninstall skips unowned symlink" test_claude_uninstall_skips_unowned
+run_test "claude - unmanaged ~/.claude entries untouched" test_claude_unmanaged_untouched
+run_test "claude - not handled by symlink pass" test_claude_not_picked_by_symlink_pass
+
 # --- Results ---
 
 echo ""
