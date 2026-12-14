@@ -20,6 +20,24 @@ find_symlink_items() {
     find "$DOTFILES_DIR" -mindepth 2 -maxdepth 2 -name "*.symlink"
 }
 
+# Find Claude Code config items under claude/ that map to ~/.claude/<same path>:
+# top-level files, plus each entry directly under claude/skills and claude/agents.
+find_claude_items() {
+    local root="$DOTFILES_DIR/claude"
+    [[ -d "$root" ]] || return 0
+    find "$root" -mindepth 1 -maxdepth 1 -type f -not -name '.*'
+    local sub
+    for sub in skills agents; do
+        [[ -d "$root/$sub" ]] && find "$root/$sub" -mindepth 1 -maxdepth 1 -not -name '.*'
+    done
+    return 0
+}
+
+# Target in ~/.claude for a claude/ item.
+derive_claude_target() {
+    echo "$HOME/.claude${1#"$DOTFILES_DIR/claude"}"
+}
+
 # Back up $1 to $1.backup.
 # Returns 0 on success, 1 if backup already exists (prints warning).
 backup_path() {
@@ -32,12 +50,11 @@ backup_path() {
     mv "$path" "$backup"
 }
 
-# Install a single *.symlink item.
+# Install a single item. Target defaults to derive_target (*.symlink items).
 # Returns 0 on success, 1 on error.
 install_item() {
     local item="$1"
-    local target
-    target=$(derive_target "$item")
+    local target="${2:-$(derive_target "$item")}"
 
     # Idempotency: already correctly linked
     if [[ -L "$target" ]] && [[ "$(readlink "$target")" == "$item" ]]; then
@@ -85,7 +102,59 @@ do_install() {
         install_item "$item" || ((errors++))
     done < <(find_symlink_items)
 
+    # Step 3: install Claude Code config into ~/.claude
+    while IFS= read -r item; do
+        local target
+        target=$(derive_claude_target "$item")
+        if ! mkdir -p "$(dirname "$target")"; then
+            echo "ERROR: failed to create $(dirname "$target")" >&2
+            ((errors++))
+            continue
+        fi
+        # Guard: if the target's parent dir is itself a link into the repo,
+        # the target resolves to the item; linking would clobber the repo.
+        if [[ "$(cd "$(dirname "$target")" && pwd -P)" == "$(cd "$(dirname "$item")" && pwd -P)" ]]; then
+            echo "  skipping $target (parent directory resolves into the repo)"
+            continue
+        fi
+        install_item "$item" "$target" || ((errors++))
+    done < <(find_claude_items)
+
     return $errors
+}
+
+# Remove the symlink $2 if it points at $1, restoring any backup.
+# Returns 0 on success or skip, 1 on error.
+uninstall_item() {
+    local item="$1" target="$2"
+
+    # Only act on symlinks we own
+    if [[ ! -L "$target" ]]; then
+        echo "  skipping $target (not a symlink)"
+        return 0
+    fi
+    if [[ "$(readlink "$target")" != "$item" ]]; then
+        echo "  skipping $target (not owned by this installer)"
+        return 0
+    fi
+
+    if ! rm "$target"; then
+        echo "ERROR: failed to remove $target" >&2
+        return 1
+    fi
+    echo "  removed $target"
+
+    # Restore backup if one exists
+    local backup="${target}.backup"
+    if [[ -e "$backup" || -L "$backup" ]]; then
+        if mv "$backup" "$target"; then
+            echo "  restored ${backup} -> $target"
+        else
+            echo "ERROR: failed to restore $backup" >&2
+            return 1
+        fi
+    fi
+    return 0
 }
 
 do_uninstall() {
@@ -93,38 +162,13 @@ do_uninstall() {
 
     # Step 1: uninstall each *.symlink item
     while IFS= read -r item; do
-        local target
-        target=$(derive_target "$item")
-
-        # Only act on symlinks we own
-        if [[ ! -L "$target" ]]; then
-            echo "  skipping $target (not a symlink)"
-            continue
-        fi
-        if [[ "$(readlink "$target")" != "$item" ]]; then
-            echo "  skipping $target (not owned by this installer)"
-            continue
-        fi
-
-        # Remove the symlink
-        if ! rm "$target"; then
-            echo "ERROR: failed to remove $target" >&2
-            ((errors++))
-            continue
-        fi
-        echo "  removed $target"
-
-        # Restore backup if one exists
-        local backup="${target}.backup"
-        if [[ -e "$backup" || -L "$backup" ]]; then
-            if mv "$backup" "$target"; then
-                echo "  restored ${backup} -> $target"
-            else
-                echo "ERROR: failed to restore $backup" >&2
-                ((errors++))
-            fi
-        fi
+        uninstall_item "$item" "$(derive_target "$item")" || ((errors++))
     done < <(find_symlink_items)
+
+    # Step 1b: uninstall Claude Code config items
+    while IFS= read -r item; do
+        uninstall_item "$item" "$(derive_claude_target "$item")" || ((errors++))
+    done < <(find_claude_items)
 
     # Step 2: remove ~/.dotfiles symlink (done last)
     local dotfiles_link="$HOME/.dotfiles"
