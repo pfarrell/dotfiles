@@ -25,10 +25,10 @@ find_symlink_items() {
 find_claude_items() {
     local root="$DOTFILES_DIR/claude"
     [[ -d "$root" ]] || return 0
-    find "$root" -mindepth 1 -maxdepth 1 -type f
+    find "$root" -mindepth 1 -maxdepth 1 -type f -not -name '.*'
     local sub
     for sub in skills agents; do
-        [[ -d "$root/$sub" ]] && find "$root/$sub" -mindepth 1 -maxdepth 1
+        [[ -d "$root/$sub" ]] && find "$root/$sub" -mindepth 1 -maxdepth 1 -not -name '.*'
     done
     return 0
 }
@@ -109,6 +109,12 @@ do_install() {
         if ! mkdir -p "$(dirname "$target")"; then
             echo "ERROR: failed to create $(dirname "$target")" >&2
             ((errors++))
+            continue
+        fi
+        # Guard: if the target's parent dir is itself a link into the repo,
+        # the target resolves to the item; linking would clobber the repo.
+        if [[ "$(cd "$(dirname "$target")" && pwd -P)" == "$(cd "$(dirname "$item")" && pwd -P)" ]]; then
+            echo "  skipping $target (parent directory resolves into the repo)"
             continue
         fi
         install_item "$item" "$target" || ((errors++))

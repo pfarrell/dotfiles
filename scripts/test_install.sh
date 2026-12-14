@@ -473,6 +473,52 @@ test_claude_not_picked_by_symlink_pass() {
     assert_path_not_exists "$TMP_HOME/.claude.backup" "claude: ~/.claude itself not linked or backed up"
 }
 
+test_claude_ignores_extras() {
+    make_claude_fixture
+    touch "$TMP_DOTFILES/claude/skills/.DS_Store" "$TMP_DOTFILES/claude/agents/.gitkeep"
+    mkdir -p "$TMP_DOTFILES/claude/other"; touch "$TMP_DOTFILES/claude/other/x"
+    run_installer install >/dev/null
+    assert_path_not_exists "$TMP_HOME/.claude/skills/.DS_Store" "claude extras: dotfile in skills ignored"
+    assert_path_not_exists "$TMP_HOME/.claude/agents/.gitkeep" "claude extras: dotfile in agents ignored"
+    assert_path_not_exists "$TMP_HOME/.claude/other" "claude extras: other subdirectories ignored"
+    assert_equals "no" "$([[ -L $TMP_HOME/.claude/skills/myskill/SKILL.md ]] && echo yes || echo no)" \
+        "claude extras: files inside a skill not linked individually"
+    assert_equals "4" "$(find "$TMP_HOME/.claude" -type l | wc -l | tr -d ' ')" \
+        "claude extras: exactly the 4 fixture items linked (plus none else)"
+}
+
+test_claude_skips_when_parent_links_into_repo() {
+    make_claude_fixture
+    mkdir -p "$TMP_HOME/.claude"
+    ln -s "$TMP_DOTFILES/claude/skills" "$TMP_HOME/.claude/skills"
+    run_installer install >/dev/null 2>&1
+    assert_equals "skill" "$(cat "$TMP_DOTFILES/claude/skills/myskill/SKILL.md")" \
+        "claude self-link: repo skill content intact"
+    assert_path_not_exists "$TMP_DOTFILES/claude/skills/myskill.backup" \
+        "claude self-link: repo item not moved to backup"
+}
+
+test_claude_uninstall_restores_dir_backup() {
+    make_claude_fixture
+    mkdir -p "$TMP_HOME/.claude/skills/myskill"
+    echo old > "$TMP_HOME/.claude/skills/myskill/f"
+    run_installer install >/dev/null
+    run_installer uninstall >/dev/null
+    assert_equals "old" "$(cat "$TMP_HOME/.claude/skills/myskill/f")" "claude uninstall: directory backup restored"
+}
+
+test_claude_uninstall_without_claude_dir() {
+    mkdir -p "$TMP_DOTFILES/bash"; touch "$TMP_DOTFILES/bash/bashrc.symlink"
+    run_installer install >/dev/null
+    run_installer uninstall >/dev/null
+    assert_equals "0" "$?" "claude: install/uninstall fine with no claude/ topic"
+    assert_path_not_exists "$TMP_HOME/.claude" "claude: no ~/.claude created without claude/ topic"
+}
+
+run_test "claude - ignores dotfiles and extra paths" test_claude_ignores_extras
+run_test "claude - parent symlinked into repo is skipped" test_claude_skips_when_parent_links_into_repo
+run_test "claude - uninstall restores directory backup" test_claude_uninstall_restores_dir_backup
+run_test "claude - no claude/ topic" test_claude_uninstall_without_claude_dir
 run_test "claude - file link" test_claude_file_link
 run_test "claude - skill dir link" test_claude_skill_dir_link
 run_test "claude - agent link" test_claude_agent_link
