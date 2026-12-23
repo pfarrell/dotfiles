@@ -20,6 +20,10 @@ When I ask you to start work on a repo, run
 and tell me every line it prints. Never run `fugue start` without `--detach`.
 
 
+## Model choice
+
+Prefer Sonnet for implementation work, including subagents and unattended runs. Choose Opus when the effort or the decisions warrant it: ambiguous specs, cross-cutting design choices, tricky concurrency or data-safety logic, or after Sonnet has failed at a task. Say which model was used and why when it isn't Sonnet.
+
 ## Docs & context
 
 - Specs, plans, reports and design notes go to Recall (recall-cli skill), never local `docs/` files or claude.ai artifacts.
